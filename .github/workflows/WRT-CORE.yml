@@ -63,7 +63,7 @@ env:
   WRT_SOURCE: ${{inputs.WRT_SOURCE}}
   WRT_PACKAGE: ${{inputs.WRT_PACKAGE}}
   WRT_PROFILE: ${{inputs.WRT_PROFILE}}
-  WRT_PKG_INFO: 无（未拉取外部插件）
+  WRT_PKG_INFO: 无（未拉取外部插件；PURE / PLUS 正常构建时由 Packages.sh 覆盖）
   WRT_TEST: ${{inputs.WRT_TEST}}
 
 jobs:
@@ -112,7 +112,7 @@ jobs:
           if [[ "$WRT_PROFILE_UPPER" == "PLUS" ]]; then
             echo "WRT_PROFILE_DESC=Plus 版，预装 OpenClash、PassWall2、Docker/Dockerman、AdGuard Home、DDNS、ttyd、UPnP 及分区扩容、网络唤醒等实用插件，刷完即用；启用 AdGuard Home 与代理插件前请先阅读 README 的「PLUS 版使用提示」" >> $GITHUB_ENV
           else
-            echo "WRT_PROFILE_DESC=纯净版，预装 Tailscale 与 OpenClash，其余保持轻量的基础网络与常用管理插件" >> $GITHUB_ENV
+            echo "WRT_PROFILE_DESC=纯净版，预装 Tailscale、OpenClash 与 Docker / Dockerman（含分区扩容），其余保持轻量的基础网络与常用管理插件" >> $GITHUB_ENV
           fi
           WRT_INFO="${WRT_SOURCE%%/*}"
           echo "WRT_INFO=$WRT_INFO" >> $GITHUB_ENV
@@ -323,6 +323,43 @@ jobs:
                 FAIL=1
               fi
             fi
+          fi
+
+          # 5c. PURE 容器环境入选断言 (当 WRT_PROFILE 为 PURE 时)
+          # make defconfig 会静默丢弃不存在的符号或未满足的依赖，不报错；
+          # 仅凭编译成功无法发现 Docker 所需的包或内核项被剔除，故逐项校验。
+          if [[ "${WRT_PROFILE_UPPER:-${WRT_PROFILE}}" == "PURE" ]]; then
+            echo "--- 检查 PURE 容器环境意图一致性 ---"
+            for SYM in \
+              CONFIG_PACKAGE_dockerd \
+              CONFIG_PACKAGE_docker \
+              CONFIG_PACKAGE_luci-app-dockerman \
+              CONFIG_PACKAGE_kmod-veth \
+              CONFIG_PACKAGE_kmod-br-netfilter \
+              CONFIG_PACKAGE_iptables-nft \
+              CONFIG_PACKAGE_ip6tables-nft \
+              CONFIG_PACKAGE_libseccomp \
+              CONFIG_PACKAGE_luci-app-partexp \
+              CONFIG_KERNEL_NAMESPACES \
+              CONFIG_KERNEL_CGROUPS \
+              CONFIG_KERNEL_MEMCG \
+              CONFIG_KERNEL_SECCOMP; do
+              SYM_INTENT="${SYM}=y"
+              if [[ -f .config.seed ]]; then
+                SYM_INTENT=$(grep -E "^(#\s*)?${SYM}(=|[[:space:]])" .config.seed | tail -n 1 || true)
+              fi
+
+              if [[ "$SYM_INTENT" == "${SYM}=y" ]]; then
+                if grep -q "^${SYM}=y" .config; then
+                  echo "  [PASS] PURE 容器环境 ${SYM}: 已声明启用并成功入选"
+                else
+                  echo "::error::断言失败: PURE 容器环境 ${SYM} 未实际入选！"
+                  FAIL=1
+                fi
+              else
+                echo "  [SKIP] PURE 容器环境 ${SYM}: 源配置未声明启用，跳过校验"
+              fi
+            done
           fi
 
           # 6. Qualcomm PPE 时钟驱动原生完备性断言

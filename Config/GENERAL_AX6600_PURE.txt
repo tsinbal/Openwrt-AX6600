@@ -72,17 +72,19 @@ CONFIG_PACKAGE_kmod-fs-ext4=y
 #CONFIG_PACKAGE_btrfs-progs=y
 
 # =========================================================
-# 内核选项：veth 能否加载的关键
+# 内核选项：容器所需的命名空间 / cgroup / seccomp
 # =========================================================
-# drivers/net/veth.c 中 page_pool_ethtool_stats_get_strings()（第 163 行）
-# 与 page_pool_ethtool_stats_get_count()（第 175 行）的调用没有 #ifdef 保护，
-# 而这两个函数的 EXPORT_SYMBOL 在 net/core/page_pool.c 里被
-# #ifdef CONFIG_PAGE_POOL_STATS（第 42~157 行）整体包裹。
-# 内核未开 PAGE_POOL_STATS 时符号不导出，veth.ko 加载会报
+# veth 无需额外内核项，原因如下：
+# 此前在路由器上手动加载 OpenWrt 官方包的 veth.ko 时报
 #   veth: Unknown symbol page_pool_ethtool_stats_get_count (err -2)
-# VETH 只 select PAGE_POOL，不会 select PAGE_POOL_STATS，必须显式开启。
-CONFIG_KERNEL_PAGE_POOL=y
-CONFIG_KERNEL_PAGE_POOL_STATS=y
+# 这是跨构建配置不匹配，不是源码缺陷：那个 .ko 编译时开启了
+# CONFIG_PAGE_POOL_STATS，而本机内核未开启。内核关闭该选项时，
+# include/net/page_pool/helpers.h 会提供内联空实现，veth.ko 不会引用这些符号。
+# 本固件的 veth.ko 与内核同源编译，不存在该问题。
+# 勿写以下内核项（make defconfig 会静默丢弃，不报错）：
+#   CONFIG_KERNEL_PAGE_POOL          在 OpenWrt 中固定为 n，无法开启
+#   CONFIG_KERNEL_PAGE_POOL_STATS    依赖上一项，永远无法开启
+#   CONFIG_KERNEL_VSOCKETS           符号不存在
 
 # cgroup：容器资源限制依赖
 CONFIG_KERNEL_CGROUPS=y
@@ -101,7 +103,6 @@ CONFIG_KERNEL_SECCOMP=y
 CONFIG_KERNEL_SECCOMP_FILTER=y
 CONFIG_KERNEL_BLK_DEV_THROTTLING=y
 CONFIG_KERNEL_KEYS=y
-CONFIG_KERNEL_VSOCKETS=y
 
 # =========================================================
 # iptables 用户态（nft 后端）
@@ -120,6 +121,8 @@ CONFIG_PACKAGE_libseccomp=y
 # =========================================================
 # Docker 数据目录
 # =========================================================
-# 默认写入 /overlay，系统分区容易撑爆。
-# 刷机后用「分区扩容」把空闲 eMMC 挂成独立分区，
+# 默认写入 /overlay，系统分区容易撑爆，且 overlayfs 之上无法使用 overlay2 存储驱动。
+# 刷机后用「分区扩容」（luci-app-partexp）把空闲 eMMC 挂成独立分区，
 # 再到 Docker 设置里把数据根目录指过去。
+# 源码由 Scripts/Packages.sh 的 PURE 分支拉取。
+CONFIG_PACKAGE_luci-app-partexp=y
