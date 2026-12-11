@@ -1,4 +1,4 @@
-# PURE 版增量配置：保持轻量基础，预置 Tailscale 与 OpenClash。
+# PURE 版增量配置：保持轻量基础，预置 Tailscale、OpenClash 与 Docker。
 # 本文件仅在 WRT_PROFILE=PURE 时追加到通用配置。
 
 # Tailscale（WireGuard 内核模块已在 GENERAL_AX6600.txt 启用）
@@ -14,3 +14,115 @@ CONFIG_PACKAGE_dnsmasq-full=y
 CONFIG_PACKAGE_dnsmasq=n
 CONFIG_PACKAGE_dnsmasq_full_nftset=y
 CONFIG_PACKAGE_dnsmasq_full_ipset=n
+
+# =========================================================
+# Docker / 容器
+# =========================================================
+# 通用配置 GENERAL_AX6600.txt 为保持轻量把这些模块关掉了（veth、nft-compat、
+# nf-nat6、nft-nat、nft-offload、netlink-diag），
+# 这里逐项覆盖为 y，否则 dockerd 因缺依赖无法启动。
+# 滚动内核无法事后用 apk/opkg 装 kmod，必须随固件编译进去。
+
+# 容器引擎与管理界面
+CONFIG_PACKAGE_dockerd=y
+CONFIG_PACKAGE_docker=y
+CONFIG_PACKAGE_containerd=y
+CONFIG_PACKAGE_runc=y
+CONFIG_PACKAGE_docker-compose=y
+CONFIG_PACKAGE_tini=y
+CONFIG_PACKAGE_ca-certificates=y
+
+# luci-app-dockerman 在官方 luci feed 里（applications/luci-app-dockerman），
+# 无需 Scripts/Packages.sh 额外克隆。它的 LUCI_DEPENDS 声明了
+# +luci-base +docker +ttyd +dockerd +docker-compose +ucode-mod-socket，
+# 依赖会自动带入，这里显式写出 ttyd 与 ucode-mod-socket 以免 defconfig 丢失。
+CONFIG_PACKAGE_luci-app-dockerman=y
+CONFIG_PACKAGE_luci-app-ttyd=y
+CONFIG_PACKAGE_ucode-mod-socket=y
+
+# 覆盖通用配置中的 =n
+CONFIG_PACKAGE_kmod-veth=y
+CONFIG_PACKAGE_kmod-nft-compat=y
+CONFIG_PACKAGE_kmod-nft-nat=y
+CONFIG_PACKAGE_kmod-nft-offload=y
+CONFIG_PACKAGE_kmod-nf-nat6=y
+CONFIG_PACKAGE_kmod-nf-ipt=y
+CONFIG_PACKAGE_kmod-netlink-diag=y
+
+# dockerd 声明的硬依赖（utils/dockerd/Makefile 的 DEPENDS 逐项核对）
+# kmod-veth 已在上面「覆盖通用配置中的 =n」列出，此处不重复
+CONFIG_PACKAGE_kmod-ipt-nat=y
+CONFIG_PACKAGE_kmod-ipt-nat6=y
+CONFIG_PACKAGE_kmod-ipt-physdev=y
+CONFIG_PACKAGE_kmod-nf-ipvs=y
+
+# dockerd 间接依赖 / 容器网络常用
+CONFIG_PACKAGE_kmod-ipt-core=y
+CONFIG_PACKAGE_kmod-ipt-extra=y
+CONFIG_PACKAGE_kmod-ipt-conntrack=y
+CONFIG_PACKAGE_kmod-ip6tables=y
+CONFIG_PACKAGE_kmod-nf-conntrack=y
+CONFIG_PACKAGE_kmod-nf-nat=y
+CONFIG_PACKAGE_kmod-br-netfilter=y
+CONFIG_PACKAGE_kmod-dummy=y
+CONFIG_PACKAGE_kmod-loop=y
+CONFIG_PACKAGE_kmod-ikconfig=y
+
+# 存储驱动：overlay2 需要 ext4；btrfs 通用配置里为 n，
+# 需要 btrfs 存储驱动时再打开（会显著增大固件体积）
+CONFIG_PACKAGE_kmod-fs-ext4=y
+#CONFIG_PACKAGE_kmod-fs-btrfs=y
+#CONFIG_PACKAGE_btrfs-progs=y
+
+# =========================================================
+# 内核选项：veth 能否加载的关键
+# =========================================================
+# drivers/net/veth.c 中 page_pool_ethtool_stats_get_strings()（第 163 行）
+# 与 page_pool_ethtool_stats_get_count()（第 175 行）的调用没有 #ifdef 保护，
+# 而这两个函数的 EXPORT_SYMBOL 在 net/core/page_pool.c 里被
+# #ifdef CONFIG_PAGE_POOL_STATS（第 42~157 行）整体包裹。
+# 内核未开 PAGE_POOL_STATS 时符号不导出，veth.ko 加载会报
+#   veth: Unknown symbol page_pool_ethtool_stats_get_count (err -2)
+# VETH 只 select PAGE_POOL，不会 select PAGE_POOL_STATS，必须显式开启。
+CONFIG_KERNEL_PAGE_POOL=y
+CONFIG_KERNEL_PAGE_POOL_STATS=y
+
+# cgroup：容器资源限制依赖
+CONFIG_KERNEL_CGROUPS=y
+CONFIG_KERNEL_CGROUP_DEVICE=y
+CONFIG_KERNEL_CGROUP_FREEZER=y
+CONFIG_KERNEL_CGROUP_NET_PRIO=y
+CONFIG_KERNEL_NET_CLS_CGROUP=y
+CONFIG_KERNEL_MEMCG=y
+CONFIG_KERNEL_NAMESPACES=y
+CONFIG_KERNEL_UTS_NS=y
+CONFIG_KERNEL_IPC_NS=y
+CONFIG_KERNEL_USER_NS=y
+CONFIG_KERNEL_PID_NS=y
+CONFIG_KERNEL_NET_NS=y
+CONFIG_KERNEL_SECCOMP=y
+CONFIG_KERNEL_SECCOMP_FILTER=y
+CONFIG_KERNEL_BLK_DEV_THROTTLING=y
+CONFIG_KERNEL_KEYS=y
+CONFIG_KERNEL_VSOCKETS=y
+
+# =========================================================
+# iptables 用户态（nft 后端）
+# =========================================================
+# 通用配置里 CONFIG_PACKAGE_iptables=n 关闭了用户态工具，
+# 但 dockerd 的 DEPENDS 明确要求 +iptables、+iptables-mod-extra、+ip6tables。
+# 注意：iptables / ip6tables 是纯虚拟包（Makefile 中无本体定义），
+# 由 iptables-nft / ip6tables-nft 通过 PROVIDES 提供，
+# 因此只能写 -nft 变体，写 CONFIG_PACKAGE_iptables=y 不会生效。
+# nft 变体走 nft 内核后端，不需要 legacy 的 ip_tables 内核模块。
+CONFIG_PACKAGE_iptables-nft=y
+CONFIG_PACKAGE_iptables-mod-extra=y
+CONFIG_PACKAGE_ip6tables-nft=y
+CONFIG_PACKAGE_libseccomp=y
+
+# =========================================================
+# Docker 数据目录
+# =========================================================
+# 默认写入 /overlay，系统分区容易撑爆。
+# 刷机后用「分区扩容」把空闲 eMMC 挂成独立分区，
+# 再到 Docker 设置里把数据根目录指过去。
